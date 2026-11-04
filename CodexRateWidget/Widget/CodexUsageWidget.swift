@@ -42,7 +42,9 @@ struct UsageProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<UsageEntry>) -> Void) {
         let entry = currentEntry()
         let next = Calendar.current.date(byAdding: .minute, value: 15, to: .now) ?? .now.addingTimeInterval(900)
-        completion(Timeline(entries: [entry], policy: .after(next)))
+        let expires = entry.snapshot.updatedAt.addingTimeInterval(UsageSnapshot.freshnessInterval)
+        let entries = expires > entry.date ? [entry, currentEntry(at: expires)] : [entry]
+        completion(Timeline(entries: entries, policy: .after(next)))
     }
 
     private func currentEntry(at date: Date = .now) -> UsageEntry {
@@ -98,7 +100,7 @@ private struct SmallUsageView: View {
 
     private var snapshot: UsageSnapshot { entry.snapshot }
     private var weeklyPaceAssessment: WeeklyPaceAssessment? {
-        WeeklyPace.assessment(for: snapshot.weekly, at: snapshot.updatedAt)
+        snapshot.weeklyPaceAssessment(at: entry.date)
     }
     private var paceWarning: Bool {
         weeklyPaceAssessment?.isWarning == true
@@ -142,7 +144,7 @@ private struct SmallUsageView: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 WidgetVersionLabel()
                 Spacer(minLength: 4)
-                Text(updateLabel(snapshot.updatedAt, locale: locale))
+                Text(updateLabel(snapshot.updatedAt, at: entry.date, locale: locale))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -158,7 +160,7 @@ private struct MediumUsageView: View {
 
     private var snapshot: UsageSnapshot { entry.snapshot }
     private var weeklyPaceAssessment: WeeklyPaceAssessment? {
-        WeeklyPace.assessment(for: snapshot.weekly, at: snapshot.updatedAt)
+        snapshot.weeklyPaceAssessment(at: entry.date)
     }
     private var paceWarning: Bool {
         weeklyPaceAssessment?.isWarning == true
@@ -169,7 +171,7 @@ private struct MediumUsageView: View {
             VStack(alignment: .leading, spacing: 5) {
                 AppLocalizedText("Codex Remaining Capacity").font(.headline)
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(updateLabel(snapshot.updatedAt, locale: locale))
+                    Text(updateLabel(snapshot.updatedAt, at: entry.date, locale: locale))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     WidgetVersionLabel()
@@ -203,7 +205,7 @@ private struct LargeUsageView: View {
 
     private var snapshot: UsageSnapshot { entry.snapshot }
     private var weeklyPaceAssessment: WeeklyPaceAssessment? {
-        WeeklyPace.assessment(for: snapshot.weekly, at: snapshot.updatedAt)
+        snapshot.weeklyPaceAssessment(at: entry.date)
     }
     private var paceWarning: Bool {
         weeklyPaceAssessment?.isWarning == true
@@ -215,7 +217,7 @@ private struct LargeUsageView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     AppLocalizedText("Codex Usage").font(.headline)
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(updateLabel(snapshot.updatedAt, locale: locale))
+                        Text(updateLabel(snapshot.updatedAt, at: entry.date, locale: locale))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                         WidgetVersionLabel()
@@ -340,10 +342,7 @@ private struct UsageHistorySection: View {
             from: entry.date.addingTimeInterval(-entry.historyRange.duration),
             through: entry.date
         )
-        let assessment = WeeklyPace.assessment(
-            for: entry.snapshot.weekly,
-            at: entry.snapshot.updatedAt
-        )
+        let assessment = entry.snapshot.weeklyPaceAssessment(at: entry.date)
         let zeroProjection = assessment?.isWarning == true
             ? entry.remainingHistory.weeklyZeroProjection(
                 for: entry.snapshot.weekly,
@@ -538,6 +537,8 @@ private struct RemainingCapacityChart: View {
                                 ))
                                     .foregroundStyle(.red)
                                 Text(verbatim: projectionLabel)
+                                    .foregroundStyle(.secondary)
+                                AppLocalizedText("Estimated from this weekly cycle")
                                     .foregroundStyle(.secondary)
                             }
                                 .font(.system(size: 8, weight: .semibold, design: .rounded))
@@ -798,15 +799,18 @@ private struct WidgetVersionLabel: View {
     }
 }
 
-private func updateLabel(_ date: Date, locale: Locale) -> String {
+private func updateLabel(_ date: Date, at now: Date, locale: Locale) -> String {
     guard date != .distantPast else {
         return AppLocalization.string("Launch the app to fetch usage", locale: locale)
     }
-    return AppLocalization.format(
+    let updated = AppLocalization.format(
         "Updated %@",
         locale: locale,
         date.formatted(.dateTime.hour().minute().locale(locale))
     )
+    return now.timeIntervalSince(date) >= UsageSnapshot.freshnessInterval
+        ? AppLocalization.format("Update pending · %@", locale: locale, updated)
+        : updated
 }
 
 private func dailyDateLabel(_ startDate: String, locale: Locale) -> String {

@@ -229,6 +229,17 @@ enum ResetScheduleFormatting {
 }
 
 struct UsageSnapshot: Codable, Equatable, Sendable {
+    static let freshnessInterval: TimeInterval = 30 * 60
+
+    func isStale(at date: Date) -> Bool {
+        updatedAt == .distantPast || date.timeIntervalSince(updatedAt) >= Self.freshnessInterval
+    }
+
+    func weeklyPaceAssessment(at date: Date) -> WeeklyPaceAssessment? {
+        guard !isStale(at: date) else { return nil }
+        return WeeklyPace.assessment(for: weekly, at: updatedAt)
+    }
+
     let fiveHour: RateLimitWindow?
     let weekly: RateLimitWindow?
     let otherWindows: [RateLimitWindow]

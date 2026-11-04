@@ -3,8 +3,8 @@ CODEX_RATE_WIDGET_BUNDLE_ID = com.example.CodexRateWidget
 CODEX_RATE_WIDGET_DEVELOPMENT_TEAM =
 
 // Single source of truth for the app and widget extension version.
-MARKETING_VERSION = 1.2.2
-CURRENT_PROJECT_VERSION = 12
+MARKETING_VERSION = 1.2.3
+CURRENT_PROJECT_VERSION = 13
 
 #include? "Local.xcconfig"
 

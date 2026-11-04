@@ -1,6 +1,18 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Update pending" : {
+      "localizations" : { "ja" : { "stringUnit" : { "state" : "translated", "value" : "更新待ち" } } }
+    },
+    "Update pending · %@" : {
+      "localizations" : { "ja" : { "stringUnit" : { "state" : "translated", "value" : "更新待ち · %@" } } }
+    },
+    "Projected 0%: unavailable" : {
+      "localizations" : { "ja" : { "stringUnit" : { "state" : "translated", "value" : "0%予測：算出できません" } } }
+    },
+    "Estimated from this weekly cycle" : {
+      "localizations" : { "ja" : { "stringUnit" : { "state" : "translated", "value" : "今回の週間履歴から推定" } } }
+    },
     "%@ Active" : {
       "localizations" : { "ja" : { "stringUnit" : { "state" : "translated", "value" : "%@ 有効" } } }
     },

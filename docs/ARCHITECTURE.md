@@ -56,6 +56,8 @@ The guide, warning, and pause duration are advisory UI derived from the most rec
 
 ## Process lifecycle
 
+Snapshots become stale 30 minutes after `updatedAt`. The host refresh loop updates a display clock every minute while retaining the 15-minute account refresh cadence; widgets include a saved-data timeline entry at the expiry time. Stale snapshots remain visible with an update-pending label, but do not supply current pace warnings, recovery durations, or zero projections. This display check uses rendering time rather than the old snapshot timestamp. The regression still uses all observations within the current official weekly cycle, which is stated in the annotation. A fitted zero crossing at or before the observation endpoint is unavailable, not a non-decreasing trend.
+
 Each refresh launches `codex app-server --stdio`, sends initialize and two account requests, and terminates the process after a result, failure, or 45-second timeout. Both stdout and stderr use `FileHandle.readabilityHandler`.
 
 EOF handlers must be set to `nil` immediately. They must also be cleared in the shared finish path, along with the process termination handler and stdin. This prevents callback retain cycles and an EOF monitoring loop that can otherwise consume two CPU cores indefinitely.

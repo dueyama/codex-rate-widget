@@ -23,6 +23,8 @@ The app does not assume that a five-hour window always exists. If Codex does not
 
 ## Data Sources
 
+After 30 minutes without a successful refresh, the app and widgets show `Update pending` alongside the last update time and hide pace warnings, pause durations, and zero projections until a fresh snapshot arrives. Forecast annotations identify the current weekly cycle as their data source. A fitted zero crossing at or before the observation time is reported as unavailable, separately from a flat or rising trend.
+
 - Remaining capacity: the installed Codex CLI app server's `account/rateLimits/read` method
 - Daily token usage: `account/usage/read`
 - Official token usage: cumulative totals and daily buckets returned by Codex's `account/usage/read` method

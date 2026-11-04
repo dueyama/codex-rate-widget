@@ -72,6 +72,7 @@ struct RemainingUsageChartPoint: Equatable, Identifiable, Sendable {
 enum WeeklyZeroProjection: Equatable, Sendable {
     case collectingData
     case noDownwardTrend
+    case unavailable
     case projected(Date)
 }
 
@@ -86,6 +87,8 @@ enum WeeklyZeroProjectionFormatting {
             AppLocalization.string("Projected 0%: collecting data", locale: locale)
         case .noDownwardTrend:
             AppLocalization.string("Projected 0%: no downward trend", locale: locale)
+        case .unavailable:
+            AppLocalization.string("Projected 0%: unavailable", locale: locale)
         case .projected(let date) where date >= resetDate:
             AppLocalization.string("Projected 0%: after reset", locale: locale)
         case .projected(let date):
@@ -195,10 +198,10 @@ struct RemainingUsageHistory: Codable, Equatable, Sendable {
         guard slope < 0 else { return .noDownwardTrend }
         let intercept = meanY - slope * meanX
         let zeroOffset = -intercept / slope
-        guard zeroOffset.isFinite else { return .noDownwardTrend }
+        guard zeroOffset.isFinite else { return .unavailable }
 
         let projectedDate = firstDate.addingTimeInterval(zeroOffset)
-        guard projectedDate > endDate else { return .noDownwardTrend }
+        guard projectedDate > endDate else { return .unavailable }
         return .projected(projectedDate)
     }
 

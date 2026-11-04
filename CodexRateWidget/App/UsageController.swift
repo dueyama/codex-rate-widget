@@ -7,6 +7,7 @@ final class UsageController: ObservableObject {
     @Published private(set) var snapshot = SharedUsageStore.load()
     @Published private(set) var remainingHistory = SharedRemainingUsageHistoryStore.load()
     @Published private(set) var isRefreshing = false
+    @Published private(set) var displayDate = Date.now
     @Published private(set) var errorMessage = SharedUsageStore.lastError
     @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
 
@@ -17,9 +18,17 @@ final class UsageController: ObservableObject {
         guard refreshLoop == nil else { return }
         refreshLoop = Task { [weak self] in
             await self?.refresh()
+            var minutes = 0
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(900))
-                await self?.refresh()
+                do {
+                    try await Task.sleep(for: .seconds(60))
+                } catch { return }
+                self?.displayDate = .now
+                minutes += 1
+                if minutes == 15 {
+                    minutes = 0
+                    await self?.refresh()
+                }
             }
         }
     }
@@ -27,6 +36,7 @@ final class UsageController: ObservableObject {
     func refresh() async {
         guard !isRefreshing else { return }
         isRefreshing = true
+        displayDate = .now
         defer { isRefreshing = false }
         do {
             let newSnapshot = try await client.fetch()

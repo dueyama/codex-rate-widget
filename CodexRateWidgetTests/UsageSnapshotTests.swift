@@ -2,6 +2,52 @@ import XCTest
 @testable import CodexRateWidget
 
 final class UsageSnapshotTests: XCTestCase {
+    func testStaleSnapshotSuppressesPaceGuidanceAtThirtyMinutesAndRecovers() {
+        let fetchedAt = Date(timeIntervalSince1970: 2_000_000_000)
+        let window = RateLimitWindow(
+            usedPercent: 40,
+            windowDurationMins: WeeklyPace.durationMinutes,
+            resetsAt: Int(fetchedAt.addingTimeInterval(WeeklyPace.duration).timeIntervalSince1970)
+        )
+        let snapshot = UsageSnapshot.make(windows: [window], planType: nil, updatedAt: fetchedAt)
+        XCTAssertFalse(snapshot.isStale(at: fetchedAt.addingTimeInterval(1_799)))
+        XCTAssertEqual(snapshot.weeklyPaceAssessment(at: fetchedAt.addingTimeInterval(1_799))?.isWarning, true)
+        let now = fetchedAt.addingTimeInterval(1_800)
+        XCTAssertTrue(snapshot.isStale(at: now))
+        XCTAssertNil(snapshot.weeklyPaceAssessment(at: now))
+        XCTAssertTrue(UsageSnapshot.empty.isStale(at: now))
+        let refreshed = UsageSnapshot.make(windows: [window], planType: nil, updatedAt: now)
+        XCTAssertEqual(refreshed.weeklyPaceAssessment(at: now)?.isWarning, true)
+    }
+
+    func testPastZeroCrossingIsUnavailableRatherThanNoDownwardTrend() {
+        let cycleStart = Date(timeIntervalSince1970: 2_000_000_000)
+        let remaining = [100, 80, 60, 40, 20, 0, 0, 0]
+        let samples = remaining.enumerated().map { hour, percent in
+            RemainingUsageSample(
+                capturedAt: cycleStart.addingTimeInterval(Double(hour) * 3_600),
+                fiveHourRemainingPercent: nil,
+                weeklyRemainingPercent: percent
+            )
+        }
+        let window = RateLimitWindow(
+            usedPercent: 100,
+            windowDurationMins: WeeklyPace.durationMinutes,
+            resetsAt: Int(cycleStart.addingTimeInterval(WeeklyPace.duration).timeIntervalSince1970)
+        )
+        XCTAssertEqual(
+            RemainingUsageHistory(samples: samples).weeklyZeroProjection(
+                for: window, through: cycleStart.addingTimeInterval(7 * 3_600)
+            ),
+            .unavailable
+        )
+        for (locale, expected) in [("en", "Projected 0%: unavailable"), ("ja_JP", "0%予測：算出できません")] {
+            XCTAssertEqual(WeeklyZeroProjectionFormatting.shortLabel(
+                .unavailable, resetDate: cycleStart, locale: Locale(identifier: locale)
+            ), expected)
+        }
+    }
+
     func testMissingFiveHourWindowStaysInactive() {
         let weekly = RateLimitWindow(usedPercent: 28, windowDurationMins: 10_080, resetsAt: 1_800_000_000)
         let snapshot = UsageSnapshot.make(windows: [weekly], planType: "pro")

@@ -37,6 +37,7 @@ Config/Local.xcconfig.tmp.*
 .ssh/
 
 # Machine-local Codex and app state
+/PROJECT_PROFILE.md
 .codex/
 .agents/
 .local/

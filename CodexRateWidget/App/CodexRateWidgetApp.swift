@@ -34,7 +34,7 @@ struct CodexRateWidgetApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuContent(controller: controller, displayLanguage: $displayLanguage)
+            MenuContent(controller: controller, displayLanguage: $displayLanguage, now: controller.displayDate)
                 .frame(width: 300)
                 .environment(\.locale, displayLanguage.locale)
                 .onChange(of: displayLanguage) { _, newLanguage in
@@ -45,10 +45,10 @@ struct CodexRateWidgetApp: App {
             Label {
                 AppLocalizedText("Codex Rate")
             } icon: {
-                Image(systemName: WeeklyPace.assessment(
-                    for: controller.snapshot.weekly,
-                    at: controller.snapshot.updatedAt
-                )?.isWarning == true ? "exclamationmark.circle.fill" : "gauge.with.dots.needle.50percent")
+                Image(systemName: controller.snapshot.isStale(at: controller.displayDate)
+                    ? "clock"
+                    : controller.snapshot.weeklyPaceAssessment(at: controller.displayDate)?.isWarning == true
+                        ? "exclamationmark.circle.fill" : "gauge.with.dots.needle.50percent")
             }
                 .environment(\.locale, displayLanguage.locale)
         }
@@ -60,6 +60,7 @@ private struct MenuContent: View {
     @Environment(\.locale) private var locale
     @ObservedObject var controller: UsageController
     @Binding var displayLanguage: DisplayLanguage
+    let now: Date
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -103,7 +104,8 @@ private struct MenuContent: View {
             WeeklyPaceSection(
                 window: controller.snapshot.weekly,
                 history: controller.remainingHistory,
-                through: controller.snapshot.updatedAt
+                through: controller.snapshot.updatedAt,
+                isStale: controller.snapshot.isStale(at: now)
             )
 
             if let error = controller.errorMessage {
@@ -173,20 +175,20 @@ private struct MenuContent: View {
         guard controller.snapshot.updatedAt != .distantPast else {
             return AppLocalization.string("Not fetched", locale: locale)
         }
-        return AppLocalization.format(
+        let updated = AppLocalization.format(
             "Updated %@",
             locale: locale,
             controller.snapshot.updatedAt.formatted(
                 .dateTime.hour().minute().locale(locale)
             )
         )
+        return controller.snapshot.isStale(at: now)
+            ? AppLocalization.format("Update pending · %@", locale: locale, updated)
+            : updated
     }
 
     private var weeklyPaceAssessment: WeeklyPaceAssessment? {
-        WeeklyPace.assessment(
-            for: controller.snapshot.weekly,
-            at: controller.snapshot.updatedAt
-        )
+        controller.snapshot.weeklyPaceAssessment(at: now)
     }
 }
 
@@ -326,6 +328,7 @@ private struct WeeklyPaceSection: View {
     let window: RateLimitWindow?
     let history: RemainingUsageHistory
     let through: Date
+    let isStale: Bool
 
     @ViewBuilder
     var body: some View {
@@ -341,7 +344,7 @@ private struct WeeklyPaceSection: View {
             )
             let historyPoints = history.chartPoints(in: .sevenDays, through: through)
                 .filter { $0.kind == .weekly }
-            let zeroProjection = assessment.isWarning
+            let zeroProjection = assessment.isWarning && !isStale
                 ? history.weeklyZeroProjection(for: window, through: through)
                 : WeeklyZeroProjection.collectingData
 
@@ -350,7 +353,7 @@ private struct WeeklyPaceSection: View {
                     AppLocalizedText("7-day pace")
                         .font(.caption.weight(.semibold))
                     Spacer()
-                    if assessment.isWarning {
+                    if assessment.isWarning && !isStale {
                         Label {
                             AppLocalizedText("Weekly pace warning")
                         } icon: {
@@ -395,7 +398,7 @@ private struct WeeklyPaceSection: View {
                             ),
                             series: .value(AppLocalization.string("Series", locale: locale), point.seriesID)
                         )
-                        .foregroundStyle(assessment.isWarning ? Color.red : Color.green)
+                        .foregroundStyle(isStale ? Color.secondary : assessment.isWarning ? Color.red : Color.green)
                         .lineStyle(StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
                     }
 
@@ -406,7 +409,7 @@ private struct WeeklyPaceSection: View {
                             assessment.actualRemainingPercent
                         )
                     )
-                    .foregroundStyle(assessment.isWarning ? Color.red : Color.green)
+                    .foregroundStyle(isStale ? Color.secondary : assessment.isWarning ? Color.red : Color.green)
                     .symbolSize(28)
                 }
                 .chartXScale(domain: visibleStart...through)
@@ -426,7 +429,7 @@ private struct WeeklyPaceSection: View {
                     }
                 }
                 .chartOverlay { _ in
-                    if let minutes = assessment.warningRecoveryMinutes {
+                    if !isStale, let minutes = assessment.warningRecoveryMinutes {
                         let duration = WeeklyPaceRecoveryFormatting.duration(
                             minutes: minutes,
                             locale: locale
@@ -447,6 +450,8 @@ private struct WeeklyPaceSection: View {
                                     ))
                                         .foregroundStyle(.red)
                                     Text(verbatim: projectionLabel)
+                                        .foregroundStyle(.secondary)
+                                    AppLocalizedText("Estimated from this weekly cycle")
                                         .foregroundStyle(.secondary)
                                 }
                                     .font(.system(size: 8, weight: .semibold, design: .rounded))
@@ -478,7 +483,7 @@ private struct WeeklyPaceSection: View {
                 .frame(height: 58)
                 .padding(7)
                 .background(
-                    assessment.isWarning ? Color.red.opacity(0.08) : Color.secondary.opacity(0.06),
+                    assessment.isWarning && !isStale ? Color.red.opacity(0.08) : Color.secondary.opacity(0.06),
                     in: RoundedRectangle(cornerRadius: 10)
                 )
                 .accessibilityLabel(Text(verbatim: paceAccessibilityLabel(
@@ -495,6 +500,7 @@ private struct WeeklyPaceSection: View {
         zeroProjection: WeeklyZeroProjection,
         resetDate: Date
     ) -> String {
+        guard !isStale else { return AppLocalization.string("Update pending", locale: locale) }
         let key = assessment.isWarning
             ? "Weekly remaining is at least 10 points below the 7-day pace"
             : "Weekly remaining is within 10 points of the 7-day pace"

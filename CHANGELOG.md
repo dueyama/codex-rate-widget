@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-11-04
+
+### Fixed
+
+- Mark snapshots as awaiting an update after 30 minutes and hide stale pace warnings, pause durations, and zero projections in the app and widgets.
+- Distinguish a past projected zero crossing from a flat or rising usage trend.
+
+### Changed
+
+- Clarify that zero projections use the observations from the current weekly cycle.
+
 ## [1.2.2] - 2026-08-22
 
 ### Added
