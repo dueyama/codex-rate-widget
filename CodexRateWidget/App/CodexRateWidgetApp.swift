@@ -451,7 +451,7 @@ private struct WeeklyPaceSection: View {
                                         .foregroundStyle(.red)
                                     Text(verbatim: projectionLabel)
                                         .foregroundStyle(.secondary)
-                                    AppLocalizedText("Estimated from this weekly cycle")
+                                    AppLocalizedText("Based on recent weekly usage")
                                         .foregroundStyle(.secondary)
                                 }
                                     .font(.system(size: 8, weight: .semibold, design: .rounded))

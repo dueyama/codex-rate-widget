@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.4] - 2026-11-29
+
+### Changed
+
+- Weight recent weekly usage more heavily when estimating when the balance could reach zero.
+- Withhold a time estimate when recent observations are flat, sparse, or inconsistent.
+- Keep observations from before a reset or a long gap out of the active forecast.
+
 ## [1.2.3] - 2026-11-04
 
 ### Fixed

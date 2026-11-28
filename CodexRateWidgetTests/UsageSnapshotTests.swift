@@ -20,7 +20,7 @@ final class UsageSnapshotTests: XCTestCase {
         XCTAssertEqual(refreshed.weeklyPaceAssessment(at: now)?.isWarning, true)
     }
 
-    func testPastZeroCrossingIsUnavailableRatherThanNoDownwardTrend() {
+    func testDepletedWeeklyWindowDoesNotProjectAFutureZero() {
         let cycleStart = Date(timeIntervalSince1970: 2_000_000_000)
         let remaining = [100, 80, 60, 40, 20, 0, 0, 0]
         let samples = remaining.enumerated().map { hour, percent in
@@ -196,7 +196,7 @@ final class UsageSnapshotTests: XCTestCase {
         )
     }
 
-    func testWeeklyZeroProjectionUsesCurrentCycleLinearRegression() throws {
+    func testWeeklyZeroProjectionAnchorsToLatestBalanceAtSteadyRate() throws {
         let cycleStart = Date(timeIntervalSince1970: 2_000_000_000)
         let resetDate = cycleStart.addingTimeInterval(WeeklyPace.duration)
         let samples = (0...12).map { hour in
@@ -265,6 +265,97 @@ final class UsageSnapshotTests: XCTestCase {
             ),
             .noDownwardTrend
         )
+    }
+
+    func testForecastFollowsSustainedAccelerationAndIgnoresFutureSamples() throws {
+        let start = Date(timeIntervalSince1970: 2_000_000_000)
+        let through = start.addingTimeInterval(48 * 3_600)
+        let series = (0...192).map { tick in
+            let drop = min(tick, 128) / 8 + max(0, tick - 128) / 2
+            return RemainingUsageSample(
+                capturedAt: start.addingTimeInterval(Double(tick) * 900),
+                fiveHourRemainingPercent: nil,
+                weeklyRemainingPercent: 100 - drop
+            )
+        }
+        let window = RateLimitWindow(
+            usedPercent: 48,
+            windowDurationMins: WeeklyPace.durationMinutes,
+            resetsAt: Int(start.addingTimeInterval(WeeklyPace.duration).timeIntervalSince1970)
+        )
+        let future = RemainingUsageSample(capturedAt: through.addingTimeInterval(900),
+                                          fiveHourRemainingPercent: nil, weeklyRemainingPercent: 100)
+        let projection = RemainingUsageHistory(samples: series).weeklyZeroProjection(for: window, through: through)
+        XCTAssertEqual(RemainingUsageHistory(samples: series + [future])
+            .weeklyZeroProjection(for: window, through: through), projection)
+        guard case .projected(let date) = projection else { return XCTFail("Expected a projection") }
+        // The old cycle fit predicts ~56 hours. The new fit is closer to the
+        // sustained new rate of 2 points/hour (26 hours from current balance).
+        let hours = date.timeIntervalSince(through) / 3_600
+        XCTAssertGreaterThan(hours, 25)
+        XCTAssertLessThan(hours, 38)
+    }
+
+    func testForecastDistinguishesQuietPeriodsFromAnIsolatedDrop() {
+        let start = Date(timeIntervalSince1970: 2_000_000_000)
+        let window = RateLimitWindow(
+            usedPercent: 30,
+            windowDurationMins: WeeklyPace.durationMinutes,
+            resetsAt: Int(start.addingTimeInterval(WeeklyPace.duration).timeIntervalSince1970)
+        )
+        let through = start.addingTimeInterval(12 * 3_600)
+        for (expected, values) in [
+            (WeeklyZeroProjection.noDownwardTrend, (0...48).map { 100 - min($0 * 2, 30) }),
+            (.uncertain, (0...48).map { $0 < 47 ? 100 : 70 })
+        ] {
+            let series = values.enumerated().map { tick, level in
+                RemainingUsageSample(capturedAt: start.addingTimeInterval(Double(tick) * 900),
+                                     fiveHourRemainingPercent: nil, weeklyRemainingPercent: level)
+            }
+            XCTAssertEqual(RemainingUsageHistory(samples: series)
+                .weeklyZeroProjection(for: window, through: through), expected)
+        }
+    }
+
+    func testForecastStartsAgainAtResetMetadataUpwardJumpMissingSampleOrGap() {
+        let start = Date(timeIntervalSince1970: 2_000_000_000)
+        let reset = Int(start.addingTimeInterval(WeeklyPace.duration).timeIntervalSince1970)
+        let window = RateLimitWindow(usedPercent: 30, windowDurationMins: WeeklyPace.durationMinutes, resetsAt: reset)
+        let through = start.addingTimeInterval(9 * 3_600)
+        let cases: [(resetChanges: Bool, upwardJump: Bool, missing: Bool, gap: Bool)] = [
+            (true, false, false, false), (false, true, false, false),
+            (false, false, true, false), (false, false, false, true)
+        ]
+        for scenario in cases {
+            let series = (0...36).compactMap { tick -> RemainingUsageSample? in
+                if scenario.gap && (28...34).contains(tick) { return nil }
+                let level = scenario.upwardJump && tick < 35 ? 68 : tick < 35 ? 95 - tick / 2 : 70
+                return RemainingUsageSample(
+                    capturedAt: start.addingTimeInterval(Double(tick) * 900),
+                    fiveHourRemainingPercent: nil,
+                    weeklyRemainingPercent: scenario.missing && tick == 34 ? nil : level,
+                    weeklyResetsAt: scenario.resetChanges ? (tick < 35 ? reset - 3_600 : reset) : nil
+                )
+            }
+            XCTAssertEqual(RemainingUsageHistory(samples: series)
+                .weeklyZeroProjection(for: window, through: through), .collectingData)
+        }
+    }
+
+    func testLegacyHistoryDecodesAndNewSamplesRecordWeeklyReset() throws {
+        let legacy = Data(#"{"samples":[{"capturedAt":10000,"weeklyRemainingPercent":81}]}"#.utf8)
+        let history = try JSONDecoder().decode(RemainingUsageHistory.self, from: legacy)
+        let sample = try XCTUnwrap(history.samples.first)
+        XCTAssertEqual(sample.weeklyRemainingPercent, 81)
+        XCTAssertNil(sample.weeklyResetsAt)
+        let window = RateLimitWindow(usedPercent: 20, windowDurationMins: WeeklyPace.durationMinutes, resetsAt: 2_000_000_000)
+        let snapshot = UsageSnapshot.make(windows: [window], planType: nil,
+                                          updatedAt: sample.capturedAt.addingTimeInterval(900))
+        let updated = history.recording(snapshot)
+        let reloaded = try JSONDecoder().decode(RemainingUsageHistory.self, from: JSONEncoder().encode(updated))
+        XCTAssertEqual(reloaded.samples.count, 2)
+        XCTAssertEqual(reloaded.samples.first, sample)
+        XCTAssertEqual(reloaded.samples.last?.weeklyResetsAt, window.resetsAt)
     }
 
     func testWeeklyZeroProjectionFormattingDoesNotExtendPastTheOfficialReset() {

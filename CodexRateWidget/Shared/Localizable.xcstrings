@@ -10,8 +10,11 @@
     "Projected 0%: unavailable" : {
       "localizations" : { "ja" : { "stringUnit" : { "state" : "translated", "value" : "0%予測：算出できません" } } }
     },
-    "Estimated from this weekly cycle" : {
-      "localizations" : { "ja" : { "stringUnit" : { "state" : "translated", "value" : "今回の週間履歴から推定" } } }
+    "Based on recent weekly usage" : {
+      "localizations" : { "ja" : { "stringUnit" : { "state" : "translated", "value" : "週間枠の直近の消費から推定" } } }
+    },
+    "Projected 0%: uncertain" : {
+      "localizations" : { "ja" : { "stringUnit" : { "state" : "translated", "value" : "0%予測：判断材料不足" } } }
     },
     "%@ Active" : {
       "localizations" : { "ja" : { "stringUnit" : { "state" : "translated", "value" : "%@ 有効" } } }
@@ -151,8 +154,8 @@
     "Projected 0%: collecting data" : {
       "localizations" : { "ja" : { "stringUnit" : { "state" : "translated", "value" : "0%予測：計測中" } } }
     },
-    "Projected 0%: no downward trend" : {
-      "localizations" : { "ja" : { "stringUnit" : { "state" : "translated", "value" : "0%予測：減少傾向なし" } } }
+    "Projected 0%: no recent decline" : {
+      "localizations" : { "ja" : { "stringUnit" : { "state" : "translated", "value" : "0%予測：直近の減少傾向なし" } } }
     },
     "Pause all account usage for %@ to return to the 7-day pace" : {
       "localizations" : { "ja" : { "stringUnit" : { "state" : "translated", "value" : "7日基準ペースに戻るには、全端末で%@利用を控えてください" } } }

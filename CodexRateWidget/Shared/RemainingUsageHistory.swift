@@ -21,24 +21,28 @@ struct RemainingUsageSample: Codable, Equatable, Identifiable, Sendable {
     let capturedAt: Date
     let fiveHourRemainingPercent: Int?
     let weeklyRemainingPercent: Int?
+    let weeklyResetsAt: Int?
 
     var id: Date { capturedAt }
 
     init(
         capturedAt: Date,
         fiveHourRemainingPercent: Int?,
-        weeklyRemainingPercent: Int?
+        weeklyRemainingPercent: Int?,
+        weeklyResetsAt: Int? = nil
     ) {
         self.capturedAt = capturedAt
         self.fiveHourRemainingPercent = fiveHourRemainingPercent.map(Self.clamp)
         self.weeklyRemainingPercent = weeklyRemainingPercent.map(Self.clamp)
+        self.weeklyResetsAt = weeklyResetsAt
     }
 
     init(snapshot: UsageSnapshot, capturedAt: Date) {
         self.init(
             capturedAt: capturedAt,
             fiveHourRemainingPercent: snapshot.fiveHour?.remainingPercent,
-            weeklyRemainingPercent: snapshot.weekly?.remainingPercent
+            weeklyRemainingPercent: snapshot.weekly?.remainingPercent,
+            weeklyResetsAt: snapshot.weekly?.resetsAt
         )
     }
 
@@ -72,6 +76,7 @@ struct RemainingUsageChartPoint: Equatable, Identifiable, Sendable {
 enum WeeklyZeroProjection: Equatable, Sendable {
     case collectingData
     case noDownwardTrend
+    case uncertain
     case unavailable
     case projected(Date)
 }
@@ -86,7 +91,9 @@ enum WeeklyZeroProjectionFormatting {
         case .collectingData:
             AppLocalization.string("Projected 0%: collecting data", locale: locale)
         case .noDownwardTrend:
-            AppLocalization.string("Projected 0%: no downward trend", locale: locale)
+            AppLocalization.string("Projected 0%: no recent decline", locale: locale)
+        case .uncertain:
+            AppLocalization.string("Projected 0%: uncertain", locale: locale)
         case .unavailable:
             AppLocalization.string("Projected 0%: unavailable", locale: locale)
         case .projected(let date) where date >= resetDate:
@@ -105,9 +112,14 @@ struct RemainingUsageHistory: Codable, Equatable, Sendable {
     static let retentionInterval: TimeInterval = 7 * 86_400
     static let sampleInterval: TimeInterval = 15 * 60
     static let maximumContinuousGap: TimeInterval = 30 * 60
-    static let zeroProjectionMinimumSampleCount = 8
-    static let zeroProjectionMinimumDuration: TimeInterval = 6 * 3_600
-    static let zeroProjectionMaximumStaleness: TimeInterval = 30 * 60
+    private static let forecastLookback: TimeInterval = 48 * 3_600
+    private static let forecastHalfLife: TimeInterval = 6 * 3_600
+    private static let forecastMaximumGap: TimeInterval = 60 * 60
+    private static let forecastRecentWindow: TimeInterval = 6 * 3_600
+    private static let forecastQuietDuration: TimeInterval = 5 * 3_600
+    private static let forecastMinimumDuration: TimeInterval = 3 * 3_600
+    private static let forecastMinimumSampleCount = 8
+    private static let forecastMaximumAge: TimeInterval = 30 * 60
 
     let samples: [RemainingUsageSample]
 
@@ -156,53 +168,92 @@ struct RemainingUsageHistory: Codable, Equatable, Sendable {
         guard
             let window,
             window.windowDurationMins == WeeklyPace.durationMinutes,
-            let resetDate = window.resetDate
+            let resetDate = window.resetDate,
+            let resetsAt = window.resetsAt,
+            endDate < resetDate
         else { return .collectingData }
+        guard window.remainingPercent > 0 else { return .unavailable }
 
-        let cycleStart = resetDate.addingTimeInterval(-WeeklyPace.duration)
-        let cycleSamples = samples
-            .filter {
-                $0.capturedAt >= cycleStart
-                    && $0.capturedAt <= endDate
-                    && $0.weeklyRemainingPercent != nil
-            }
-            .sorted { $0.capturedAt < $1.capturedAt }
+        let startDate = max(resetDate.addingTimeInterval(-WeeklyPace.duration),
+                            endDate.addingTimeInterval(-Self.forecastLookback))
+        guard startDate <= endDate else { return .collectingData }
+        let observations = weeklyForecastTail(from: startDate, through: endDate, resetsAt: resetsAt)
 
         guard
-            cycleSamples.count >= Self.zeroProjectionMinimumSampleCount,
-            let firstDate = cycleSamples.first?.capturedAt,
-            let lastDate = cycleSamples.last?.capturedAt,
-            lastDate.timeIntervalSince(firstDate) >= Self.zeroProjectionMinimumDuration,
-            endDate.timeIntervalSince(lastDate) <= Self.zeroProjectionMaximumStaleness
+            observations.count >= Self.forecastMinimumSampleCount,
+            let first = observations.first,
+            let last = observations.last,
+            last.date.timeIntervalSince(first.date) >= Self.forecastMinimumDuration,
+            endDate.timeIntervalSince(last.date) <= Self.forecastMaximumAge
         else { return .collectingData }
+        // Snapshot and history are saved separately. Do not anchor a differently
+        // recorded history (for example, one that still precedes a reset).
+        guard last.percent == window.remainingPercent else { return .uncertain }
 
-        let observations = cycleSamples.compactMap { sample -> (x: Double, y: Double)? in
-            guard let remaining = sample.weeklyRemainingPercent else { return nil }
-            return (
-                x: sample.capturedAt.timeIntervalSince(firstDate),
-                y: Double(remaining)
-            )
+        let recent = observations.filter {
+            last.date.timeIntervalSince($0.date) <= Self.forecastRecentWindow
         }
-        let count = Double(observations.count)
-        let meanX = observations.reduce(0) { $0 + $1.x } / count
-        let meanY = observations.reduce(0) { $0 + $1.y } / count
-        let covariance = observations.reduce(0) {
-            $0 + ($1.x - meanX) * ($1.y - meanY)
+        if let recentFirst = recent.first,
+           last.date.timeIntervalSince(recentFirst.date) >= Self.forecastQuietDuration,
+           let low = recent.map(\.percent).min(), let high = recent.map(\.percent).max(),
+           high - low <= 1 {
+            return .noDownwardTrend
         }
-        let variance = observations.reduce(0) {
-            $0 + ($1.x - meanX) * ($1.x - meanX)
-        }
-        guard variance > 0 else { return .collectingData }
 
-        let slope = covariance / variance
+        let drops = zip(observations, observations.dropFirst()).filter { older, newer in
+            older.percent > newer.percent
+        }.count
+        guard first.percent - last.percent >= 3, drops >= 2 else { return .uncertain }
+
+        guard let slope = Self.weightedSlope(observations, endingAt: last.date) else { return .uncertain }
         guard slope < 0 else { return .noDownwardTrend }
-        let intercept = meanY - slope * meanX
-        let zeroOffset = -intercept / slope
-        guard zeroOffset.isFinite else { return .unavailable }
+        let secondsToZero = Double(window.remainingPercent) / -slope
+        guard secondsToZero.isFinite else { return .unavailable }
+        return .projected(endDate.addingTimeInterval(secondsToZero))
+    }
 
-        let projectedDate = firstDate.addingTimeInterval(zeroOffset)
-        guard projectedDate > endDate else { return .unavailable }
-        return .projected(projectedDate)
+    private struct ForecastObservation {
+        let date: Date
+        let percent: Int
+    }
+
+    private func weeklyForecastTail(from start: Date, through end: Date, resetsAt: Int) -> [ForecastObservation] {
+        let ordered = samples.filter { (start...end).contains($0.capturedAt) }
+            .sorted { $0.capturedAt < $1.capturedAt }
+        var tail: [ForecastObservation] = []
+        for sample in ordered.reversed() {
+            guard let percent = sample.weeklyRemainingPercent,
+                  (0...100).contains(percent),
+                  sample.weeklyResetsAt == nil || sample.weeklyResetsAt == resetsAt else { break }
+            if let newer = tail.last {
+                let gap = newer.date.timeIntervalSince(sample.capturedAt)
+                if gap == 0 { continue }
+                // A material upward step is a boundary even in legacy records.
+                if gap > Self.forecastMaximumGap || newer.percent - percent >= 2 { break }
+            }
+            tail.append(ForecastObservation(date: sample.capturedAt, percent: percent))
+        }
+        return tail.reversed()
+    }
+
+    private static func weightedSlope(_ observations: [ForecastObservation], endingAt end: Date) -> Double? {
+        let lastIndex = observations.count - 1
+        let rows = observations.indices.map { index in
+            let observation = observations[index]
+            let time = observation.date.timeIntervalSince(end)
+            let left = observations[max(0, index - 1)].date
+            let right = observations[min(lastIndex, index + 1)].date
+            // Half the interval to each neighbor, with exponential age decay.
+            let weight = right.timeIntervalSince(left) / 2 * exp2(time / forecastHalfLife)
+            return (time: time, level: Double(observation.percent), weight: weight)
+        }
+        let weightSum = rows.reduce(0) { $0 + $1.weight }
+        guard weightSum > 0 else { return nil }
+        let meanTime = rows.reduce(0) { $0 + $1.weight * $1.time } / weightSum
+        let meanLevel = rows.reduce(0) { $0 + $1.weight * $1.level } / weightSum
+        let covariance = rows.reduce(0) { $0 + $1.weight * ($1.time - meanTime) * ($1.level - meanLevel) }
+        let variance = rows.reduce(0) { $0 + $1.weight * pow($1.time - meanTime, 2) }
+        return variance > 0 ? covariance / variance : nil
     }
 
     private func chartPoints(
