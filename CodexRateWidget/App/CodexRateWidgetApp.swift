@@ -47,7 +47,9 @@ struct CodexRateWidgetApp: App {
             } icon: {
                 Image(systemName: controller.snapshot.isStale(at: controller.displayDate)
                     ? "clock"
-                    : controller.snapshot.weeklyPaceAssessment(at: controller.displayDate)?.isWarning == true
+                    : controller.snapshot.weeklyPaceAssessment(
+                        at: controller.displayDate, history: controller.remainingHistory
+                    )?.isWarning == true
                         ? "exclamationmark.circle.fill" : "gauge.with.dots.needle.50percent")
             }
                 .environment(\.locale, displayLanguage.locale)
@@ -188,7 +190,7 @@ private struct MenuContent: View {
     }
 
     private var weeklyPaceAssessment: WeeklyPaceAssessment? {
-        controller.snapshot.weeklyPaceAssessment(at: now)
+        controller.snapshot.weeklyPaceAssessment(at: now, history: controller.remainingHistory)
     }
 }
 
@@ -334,11 +336,13 @@ private struct WeeklyPaceSection: View {
     var body: some View {
         if
             let window,
-            let assessment = WeeklyPace.assessment(for: window, at: through)
+            let assessment = WeeklyPace.assessment(for: window, at: through, history: history)
         {
             let visibleStart = through.addingTimeInterval(-WeeklyPace.duration)
             let guidePoints = WeeklyPace.guidePoints(
                 for: window,
+                observedAt: through,
+                history: history,
                 from: visibleStart,
                 through: through
             )

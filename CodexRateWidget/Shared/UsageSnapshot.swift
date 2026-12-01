@@ -33,6 +33,7 @@ struct WeeklyPaceAssessment: Equatable, Sendable {
     let assessedAt: Date
     let actualRemainingPercent: Int
     let targetRemainingPercent: Double
+    let cycleDuration: TimeInterval
 
     var shortfallPercent: Double {
         max(0, targetRemainingPercent - Double(actualRemainingPercent))
@@ -46,7 +47,7 @@ struct WeeklyPaceAssessment: Equatable, Sendable {
     /// line falls to the currently observed remaining percentage.
     var warningRecoveryMinutes: Int? {
         guard isWarning else { return nil }
-        let exactMinutes = shortfallPercent / 100 * Double(WeeklyPace.durationMinutes)
+        let exactMinutes = shortfallPercent / 100 * cycleDuration / 60
         return max(1, Int(ceil(exactMinutes)))
     }
 }
@@ -54,14 +55,14 @@ struct WeeklyPaceAssessment: Equatable, Sendable {
 struct WeeklyPacePoint: Equatable, Identifiable, Sendable {
     let date: Date
     let targetRemainingPercent: Double
-    let cycleEnd: Date
+    let cycleStart: Date
 
     var id: String {
-        "\(cycleEnd.timeIntervalSince1970)-\(date.timeIntervalSince1970)"
+        "\(cycleStart.timeIntervalSince1970)-\(date.timeIntervalSince1970)"
     }
 
     var seriesID: String {
-        "weekly-pace-\(cycleEnd.timeIntervalSince1970)"
+        "weekly-pace-\(cycleStart.timeIntervalSince1970)"
     }
 }
 
@@ -69,90 +70,118 @@ enum WeeklyPace {
     static let durationMinutes = 10_080
     static let duration: TimeInterval = TimeInterval(durationMinutes * 60)
     static let warningMarginPercent = 10.0
+    private static let scheduleChangeThreshold: TimeInterval = 60 * 60
+
+    private struct Cycle {
+        let start: Date
+        let scheduledReset: Date
+        let visibleEnd: Date
+
+        var duration: TimeInterval { scheduledReset.timeIntervalSince(start) }
+
+        func targetRemainingPercent(at date: Date) -> Double {
+            scheduledReset.timeIntervalSince(date) / duration * 100
+        }
+    }
 
     static func assessment(
         for window: RateLimitWindow?,
-        at date: Date = .now
+        at date: Date = .now,
+        history: RemainingUsageHistory = .empty
     ) -> WeeklyPaceAssessment? {
         guard
             let window,
             window.windowDurationMins == durationMinutes,
-            let targetRemainingPercent = targetRemainingPercent(for: window, at: date)
+            let reset = window.resetDate, date <= reset,
+            let cycle = cycles(for: window, at: date, history: history).last,
+            cycle.scheduledReset == reset, cycle.start <= date
         else { return nil }
 
         return WeeklyPaceAssessment(
             assessedAt: date,
             actualRemainingPercent: window.remainingPercent,
-            targetRemainingPercent: targetRemainingPercent
+            targetRemainingPercent: cycle.targetRemainingPercent(at: date),
+            cycleDuration: cycle.duration
         )
     }
 
     static func guidePoints(
         for window: RateLimitWindow?,
+        observedAt: Date,
+        history: RemainingUsageHistory = .empty,
         from visibleStart: Date,
         through visibleEnd: Date
     ) -> [WeeklyPacePoint] {
-        guard
-            let window,
-            window.windowDurationMins == durationMinutes,
-            let resetDate = window.resetDate,
-            visibleStart < visibleEnd,
-            targetRemainingPercent(for: window, at: visibleEnd) != nil
-        else { return [] }
-
-        // The API exposes only the current reset timestamp. Repeat that
-        // seven-day cadence backward so a historical chart can compare prior
-        // observations with the pace that applied in each visible cycle.
-        let firstCycleOffset = floor(visibleStart.timeIntervalSince(resetDate) / duration) + 1
-        var cycleEnd = resetDate.addingTimeInterval(firstCycleOffset * duration)
-        var points: [WeeklyPacePoint] = []
-
-        while cycleEnd.addingTimeInterval(-duration) < visibleEnd {
-            let cycleStart = cycleEnd.addingTimeInterval(-duration)
-            let start = max(visibleStart, cycleStart)
-            let end = min(visibleEnd, cycleEnd)
-
-            if start < end {
-                points.append(WeeklyPacePoint(
-                    date: start,
-                    targetRemainingPercent: targetRemainingPercent(
-                        inCycleEndingAt: cycleEnd,
-                        at: start
-                    ),
-                    cycleEnd: cycleEnd
-                ))
-                points.append(WeeklyPacePoint(
-                    date: end,
-                    targetRemainingPercent: targetRemainingPercent(
-                        inCycleEndingAt: cycleEnd,
-                        at: end
-                    ),
-                    cycleEnd: cycleEnd
-                ))
+        cycles(for: window, at: observedAt, history: history).flatMap { cycle -> [WeeklyPacePoint] in
+            let start = max(visibleStart, cycle.start)
+            let end = min(visibleEnd, cycle.visibleEnd)
+            guard start < end else { return [] }
+            return [start, end].map { date in
+                WeeklyPacePoint(
+                    date: date,
+                    targetRemainingPercent: cycle.targetRemainingPercent(at: date),
+                    cycleStart: cycle.start
+                )
             }
+        }
+    }
 
-            cycleEnd = cycleEnd.addingTimeInterval(duration)
+    private static func cycles(
+        for window: RateLimitWindow?,
+        at date: Date,
+        history: RemainingUsageHistory
+    ) -> [Cycle] {
+        var samples = history.samples.filter { $0.weeklyRemainingPercent != nil && $0.capturedAt <= date }
+            .sorted { $0.capturedAt < $1.capturedAt }
+        if let window, window.windowDurationMins == durationMinutes, let reset = window.resetDate, date <= reset {
+            if samples.last?.capturedAt == date { samples.removeLast() }
+            // The snapshot and the history may be published at different times.
+            samples.append(RemainingUsageSample(
+                capturedAt: date, fiveHourRemainingPercent: nil,
+                weeklyRemainingPercent: window.remainingPercent, weeklyResetsAt: window.resetsAt
+            ))
         }
 
-        return points
-    }
+        var result: [Cycle] = []
+        var observedStart: Date?
+        var scheduledReset: Date?
+        var previous: RemainingUsageSample?
 
-    private static func targetRemainingPercent(
-        for window: RateLimitWindow,
-        at date: Date
-    ) -> Double? {
-        guard let resetDate = window.resetDate else { return nil }
-        let cycleStart = resetDate.addingTimeInterval(-duration)
-        guard date >= cycleStart, date <= resetDate else { return nil }
+        func finishCycle(at boundary: Date) {
+            guard let scheduledReset else { return }
+            let start = observedStart ?? scheduledReset.addingTimeInterval(-duration)
+            let end = min(boundary, scheduledReset)
+            guard start <= end, start < scheduledReset else { return }
+            result.append(Cycle(start: start, scheduledReset: scheduledReset, visibleEnd: end))
+        }
 
-        return resetDate.timeIntervalSince(date) / duration * 100
-    }
+        for sample in samples {
+            let capturedAt = sample.capturedAt
+            let nextReset = sample.weeklyResetsAt.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+                .flatMap { $0 >= capturedAt ? $0 : nil }
 
-    private static func targetRemainingPercent(
-        inCycleEndingAt cycleEnd: Date,
-        at date: Date
-    ) -> Double {
-        cycleEnd.timeIntervalSince(date) / duration * 100
+            if let previous, let before = previous.weeklyRemainingPercent, let after = sample.weeklyRemainingPercent {
+                let impliedStart = nextReset.map { $0.addingTimeInterval(-duration) }.flatMap {
+                    (previous.capturedAt...capturedAt).contains($0) ? $0 : nil
+                }
+                let scheduleShift = scheduledReset.flatMap { old in nextReset.map { $0.timeIntervalSince(old) } } ?? 0
+                let scheduleAdvanced = scheduleShift > scheduleChangeThreshold
+                let crossedDeadline = scheduleAdvanced && scheduledReset.map { $0 <= capturedAt } == true
+                let recovered = after - before >= 2 && (after == 100 || scheduleAdvanced)
+                let observedNewStart = abs(scheduleShift) > scheduleChangeThreshold && impliedStart != nil
+                if crossedDeadline || recovered || observedNewStart {
+                    let boundary = impliedStart ?? capturedAt
+                    finishCycle(at: boundary)
+                    observedStart = boundary
+                    scheduledReset = nil
+                }
+            }
+
+            if let nextReset { scheduledReset = nextReset }
+            previous = sample
+        }
+        finishCycle(at: .distantFuture)
+        return result
     }
 }
 
@@ -235,9 +264,9 @@ struct UsageSnapshot: Codable, Equatable, Sendable {
         updatedAt == .distantPast || date.timeIntervalSince(updatedAt) >= Self.freshnessInterval
     }
 
-    func weeklyPaceAssessment(at date: Date) -> WeeklyPaceAssessment? {
+    func weeklyPaceAssessment(at date: Date, history: RemainingUsageHistory = .empty) -> WeeklyPaceAssessment? {
         guard !isStale(at: date) else { return nil }
-        return WeeklyPace.assessment(for: weekly, at: updatedAt)
+        return WeeklyPace.assessment(for: weekly, at: updatedAt, history: history)
     }
 
     let fiveHour: RateLimitWindow?

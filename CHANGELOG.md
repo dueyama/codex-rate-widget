@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.5] - 2026-12-02
+
+### Fixed
+
+- Start a new weekly pace guide at confirmed resets, including early resets, and preserve the preceding guide's slope and history.
+- Use the same cycle-based guide for the chart, ring, warning, and recovery duration.
+
 ## [1.2.4] - 2026-11-29
 
 ### Changed

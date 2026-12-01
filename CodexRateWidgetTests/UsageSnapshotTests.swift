@@ -409,6 +409,7 @@ final class UsageSnapshotTests: XCTestCase {
 
         let points = WeeklyPace.guidePoints(
             for: weekly,
+            observedAt: now,
             from: visibleStart,
             through: now
         )
@@ -418,7 +419,7 @@ final class UsageSnapshotTests: XCTestCase {
         XCTAssertEqual(points[1].targetRemainingPercent, 48.0 / 168.0 * 100, accuracy: 0.001)
     }
 
-    func testWeeklyPaceGuideRepeatsPastCyclesWithoutJoiningAcrossReset() throws {
+    func testWeeklyPaceDoesNotRepeatCurrentScheduleIntoUnknownHistory() {
         let resetDate = Date(timeIntervalSince1970: 2_000_000_000)
         let weekly = RateLimitWindow(
             usedPercent: 20,
@@ -430,15 +431,84 @@ final class UsageSnapshotTests: XCTestCase {
 
         let points = WeeklyPace.guidePoints(
             for: weekly,
+            observedAt: visibleEnd,
             from: visibleStart,
             through: visibleEnd
         )
 
-        XCTAssertEqual(points.count, 4)
-        XCTAssertEqual(points.map(\.targetRemainingPercent), [100, 0, 100, 50])
-        XCTAssertEqual(points[1].date, points[2].date)
-        XCTAssertNotEqual(points[1].seriesID, points[2].seriesID)
+        XCTAssertEqual(points.map(\.date), [resetDate.addingTimeInterval(-WeeklyPace.duration), visibleEnd])
+        XCTAssertEqual(points.map(\.targetRemainingPercent), [100, 50])
+    }
+
+    func testEarlyResetStartsNewGuideAndPreservesThePreviousSlope() throws {
+        let start = Date(timeIntervalSince1970: 2_000_000_000)
+        let oldReset = start.addingTimeInterval(WeeklyPace.duration)
+        let boundary = start.addingTimeInterval(3 * 86_400)
+        let newReset = boundary.addingTimeInterval(WeeklyPace.duration)
+        let before = boundary.addingTimeInterval(-480)
+        let firstNew = boundary.addingTimeInterval(480)
+        let now = boundary.addingTimeInterval(86_400)
+        let history = RemainingUsageHistory(samples: [
+            RemainingUsageSample(capturedAt: before, fiveHourRemainingPercent: nil, weeklyRemainingPercent: 23,
+                                 weeklyResetsAt: Int(oldReset.timeIntervalSince1970)),
+            RemainingUsageSample(capturedAt: firstNew, fiveHourRemainingPercent: nil, weeklyRemainingPercent: 100,
+                                 weeklyResetsAt: Int(newReset.timeIntervalSince1970))
+        ])
+        let window = RateLimitWindow(usedPercent: 30, windowDurationMins: WeeklyPace.durationMinutes,
+                                     resetsAt: Int(newReset.timeIntervalSince1970))
+        let points = WeeklyPace.guidePoints(for: window, observedAt: now, history: history, from: start, through: now)
+        XCTAssertEqual(points.map(\.date), [start, boundary, boundary, now])
+        XCTAssertEqual(try XCTUnwrap(points.first).targetRemainingPercent, 100, accuracy: 0.001)
+        let oldEnd = try XCTUnwrap(points.dropFirst().first)
+        let newStart = try XCTUnwrap(points.dropFirst(2).first)
+        XCTAssertEqual(oldEnd.targetRemainingPercent, 400.0 / 7, accuracy: 0.001)
+        XCTAssertEqual(newStart.targetRemainingPercent, 100, accuracy: 0.001)
+        XCTAssertNotEqual(oldEnd.seriesID, newStart.seriesID)
         XCTAssertEqual(Set(points.map(\.id)).count, points.count)
+        let assessment = try XCTUnwrap(WeeklyPace.assessment(for: window, at: now, history: history))
+        XCTAssertEqual(assessment.targetRemainingPercent, try XCTUnwrap(points.last).targetRemainingPercent,
+                       accuracy: 0.001)
+        XCTAssertTrue(assessment.isWarning)
+    }
+
+    func testObservedResetAnchorsPaceWhenDeadlineIsReportedLater() throws {
+        let start = Date(timeIntervalSince1970: 2_000_000_000)
+        let end = start.addingTimeInterval(WeeklyPace.duration + 60 * 60)
+        let now = start.addingTimeInterval(86_400)
+        let history = RemainingUsageHistory(samples: [
+            RemainingUsageSample(capturedAt: start.addingTimeInterval(-900), fiveHourRemainingPercent: nil,
+                                 weeklyRemainingPercent: 2),
+            RemainingUsageSample(capturedAt: start, fiveHourRemainingPercent: nil, weeklyRemainingPercent: 100),
+            RemainingUsageSample(capturedAt: start.addingTimeInterval(7_200), fiveHourRemainingPercent: nil,
+                                 weeklyRemainingPercent: 94, weeklyResetsAt: Int(end.timeIntervalSince1970) + 1)
+        ])
+        let window = RateLimitWindow(usedPercent: 30, windowDurationMins: WeeklyPace.durationMinutes,
+                                     resetsAt: Int(end.timeIntervalSince1970))
+        let points = WeeklyPace.guidePoints(for: window, observedAt: now, history: history,
+                                           from: start.addingTimeInterval(-86_400), through: now)
+        XCTAssertEqual(points.map(\.date), [start, now])
+        let assessment = try XCTUnwrap(WeeklyPace.assessment(for: window, at: now, history: history))
+        let target = 145.0 / 169.0 * 100
+        XCTAssertEqual(assessment.targetRemainingPercent, target, accuracy: 0.001)
+        XCTAssertEqual(assessment.warningRecoveryMinutes, Int(ceil((target - 70) / 100 * 169 * 60)))
+    }
+
+    func testEarlyResetIsRecognizedWhenAlreadyAtFullCapacity() throws {
+        let boundary = Date(timeIntervalSince1970: 2_000_000_000)
+        let before = boundary.addingTimeInterval(-480)
+        let now = boundary.addingTimeInterval(480)
+        let oldReset = boundary.addingTimeInterval(2 * 86_400)
+        let newReset = boundary.addingTimeInterval(WeeklyPace.duration)
+        let history = RemainingUsageHistory(samples: [
+            RemainingUsageSample(capturedAt: before, fiveHourRemainingPercent: nil, weeklyRemainingPercent: 100,
+                                 weeklyResetsAt: Int(oldReset.timeIntervalSince1970))
+        ])
+        let window = RateLimitWindow(usedPercent: 0, windowDurationMins: WeeklyPace.durationMinutes,
+                                     resetsAt: Int(newReset.timeIntervalSince1970))
+        let points = WeeklyPace.guidePoints(for: window, observedAt: now, history: history, from: before, through: now)
+        XCTAssertEqual(points.map(\.date), [before, boundary, boundary, now])
+        XCTAssertEqual(try XCTUnwrap(points.dropFirst().first).targetRemainingPercent, 200.0 / 7, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(points.dropFirst(2).first).targetRemainingPercent, 100, accuracy: 0.001)
     }
 
     func testDailyUsageHistoryFiltersAndSortsTheLastSevenDays() throws {

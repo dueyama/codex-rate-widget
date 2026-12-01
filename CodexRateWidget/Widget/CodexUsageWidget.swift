@@ -100,7 +100,7 @@ private struct SmallUsageView: View {
 
     private var snapshot: UsageSnapshot { entry.snapshot }
     private var weeklyPaceAssessment: WeeklyPaceAssessment? {
-        snapshot.weeklyPaceAssessment(at: entry.date)
+        snapshot.weeklyPaceAssessment(at: entry.date, history: entry.remainingHistory)
     }
     private var paceWarning: Bool {
         weeklyPaceAssessment?.isWarning == true
@@ -160,7 +160,7 @@ private struct MediumUsageView: View {
 
     private var snapshot: UsageSnapshot { entry.snapshot }
     private var weeklyPaceAssessment: WeeklyPaceAssessment? {
-        snapshot.weeklyPaceAssessment(at: entry.date)
+        snapshot.weeklyPaceAssessment(at: entry.date, history: entry.remainingHistory)
     }
     private var paceWarning: Bool {
         weeklyPaceAssessment?.isWarning == true
@@ -205,7 +205,7 @@ private struct LargeUsageView: View {
 
     private var snapshot: UsageSnapshot { entry.snapshot }
     private var weeklyPaceAssessment: WeeklyPaceAssessment? {
-        snapshot.weeklyPaceAssessment(at: entry.date)
+        snapshot.weeklyPaceAssessment(at: entry.date, history: entry.remainingHistory)
     }
     private var paceWarning: Bool {
         weeklyPaceAssessment?.isWarning == true
@@ -339,10 +339,12 @@ private struct UsageHistorySection: View {
         )
         let guidePoints = WeeklyPace.guidePoints(
             for: entry.snapshot.weekly,
+            observedAt: entry.snapshot.updatedAt,
+            history: entry.remainingHistory,
             from: entry.date.addingTimeInterval(-entry.historyRange.duration),
             through: entry.date
         )
-        let assessment = entry.snapshot.weeklyPaceAssessment(at: entry.date)
+        let assessment = entry.snapshot.weeklyPaceAssessment(at: entry.date, history: entry.remainingHistory)
         let zeroProjection = assessment?.isWarning == true
             ? entry.remainingHistory.weeklyZeroProjection(
                 for: entry.snapshot.weekly,
