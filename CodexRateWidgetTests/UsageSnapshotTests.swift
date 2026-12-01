@@ -348,6 +348,7 @@ final class UsageSnapshotTests: XCTestCase {
         let sample = try XCTUnwrap(history.samples.first)
         XCTAssertEqual(sample.weeklyRemainingPercent, 81)
         XCTAssertNil(sample.weeklyResetsAt)
+        XCTAssertNil(sample.weeklyCycleStartedAt)
         let window = RateLimitWindow(usedPercent: 20, windowDurationMins: WeeklyPace.durationMinutes, resetsAt: 2_000_000_000)
         let snapshot = UsageSnapshot.make(windows: [window], planType: nil,
                                           updatedAt: sample.capturedAt.addingTimeInterval(900))
@@ -356,6 +357,7 @@ final class UsageSnapshotTests: XCTestCase {
         XCTAssertEqual(reloaded.samples.count, 2)
         XCTAssertEqual(reloaded.samples.first, sample)
         XCTAssertEqual(reloaded.samples.last?.weeklyResetsAt, window.resetsAt)
+        XCTAssertNil(reloaded.samples.last?.weeklyCycleStartedAt)
     }
 
     func testWeeklyZeroProjectionFormattingDoesNotExtendPastTheOfficialReset() {
@@ -486,11 +488,37 @@ final class UsageSnapshotTests: XCTestCase {
                                      resetsAt: Int(end.timeIntervalSince1970))
         let points = WeeklyPace.guidePoints(for: window, observedAt: now, history: history,
                                            from: start.addingTimeInterval(-86_400), through: now)
-        XCTAssertEqual(points.map(\.date), [start, now])
+        XCTAssertEqual(points.map(\.date), [start.addingTimeInterval(-900), start, start, now])
+        let oldEnd = try XCTUnwrap(points.dropFirst().first)
+        XCTAssertTrue(oldEnd.isEstimated)
+        XCTAssertEqual(oldEnd.targetRemainingPercent, 0)
+        XCTAssertFalse(try XCTUnwrap(points.last).isEstimated)
         let assessment = try XCTUnwrap(WeeklyPace.assessment(for: window, at: now, history: history))
-        let target = 145.0 / 169.0 * 100
+        let target = 6.0 / 7.0 * 100
         XCTAssertEqual(assessment.targetRemainingPercent, target, accuracy: 0.001)
-        XCTAssertEqual(assessment.warningRecoveryMinutes, Int(ceil((target - 70) / 100 * 169 * 60)))
+        XCTAssertEqual(assessment.warningRecoveryMinutes, Int(ceil((target - 70) / 100 * 168 * 60)))
+    }
+
+    func testObservedWeeklyStartSurvivesEncodingAndPruning() throws {
+        let boundary = Date(timeIntervalSince1970: 2_000_000_000)
+        let reset = boundary.addingTimeInterval(WeeklyPace.duration + 3_600)
+        let before = RemainingUsageSample(capturedAt: boundary.addingTimeInterval(-900),
+                                          fiveHourRemainingPercent: nil, weeklyRemainingPercent: 20)
+        let window = RateLimitWindow(usedPercent: 0, windowDurationMins: WeeklyPace.durationMinutes,
+                                     resetsAt: Int(reset.timeIntervalSince1970))
+        let original = RemainingUsageHistory(samples: [before])
+            .recording(.make(windows: [window], planType: nil, updatedAt: boundary))
+        XCTAssertEqual(original.samples.last?.weeklyCycleStartedAt, boundary)
+        let encoded = try JSONEncoder().encode(original)
+        let reloaded = try JSONDecoder().decode(RemainingUsageHistory.self, from: encoded)
+        let later = boundary.addingTimeInterval(WeeklyPace.duration + 1_800)
+        let updated = reloaded.recording(.make(windows: [window], planType: nil, updatedAt: later))
+        XCTAssertEqual(updated.samples.map(\.capturedAt), [later])
+        XCTAssertEqual(updated.samples.last?.weeklyCycleStartedAt, boundary)
+        let guide = WeeklyPace.guidePoints(for: window, observedAt: later, history: updated,
+                                          from: boundary, through: later)
+        XCTAssertEqual(guide.map(\.date), [boundary, boundary.addingTimeInterval(WeeklyPace.duration)])
+        XCTAssertEqual(guide.map(\.targetRemainingPercent), [100, 0])
     }
 
     func testEarlyResetIsRecognizedWhenAlreadyAtFullCapacity() throws {

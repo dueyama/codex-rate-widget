@@ -475,7 +475,7 @@ private struct RemainingCapacityChart: View {
                     LineMark(
                         x: .value(AppLocalization.string("Time", locale: locale), point.date),
                         y: .value(
-                            AppLocalization.string("7-day pace", locale: locale),
+                            AppLocalization.string(point.isEstimated ? "Estimated pace" : "7-day pace", locale: locale),
                             point.targetRemainingPercent
                         ),
                         series: .value(
@@ -484,7 +484,7 @@ private struct RemainingCapacityChart: View {
                         )
                     )
                     .foregroundStyle(Color.gray.opacity(0.82))
-                    .lineStyle(StrokeStyle(lineWidth: 1.3, dash: [2, 3]))
+                    .lineStyle(StrokeStyle(lineWidth: 1.3, dash: point.isEstimated ? [5, 3] : [2, 3]))
                 }
 
                 if let weeklyAssessment {
@@ -576,6 +576,18 @@ private struct RemainingCapacityChart: View {
             HStack {
                 Text(verbatim: remainingHistoryAxisLabel(startDate, range: range, locale: locale))
                 Spacer()
+                if guidePoints.contains(where: \.isEstimated) {
+                    HStack(spacing: 3) {
+                        DottedPaceLine()
+                            .stroke(Color.gray.opacity(0.82), style: StrokeStyle(lineWidth: 1.3, dash: [5, 3]))
+                            .frame(width: 13, height: 4)
+                            .accessibilityHidden(true)
+                        AppLocalizedText("Estimated pace")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    Spacer()
+                }
                 Text(verbatim: remainingHistoryAxisLabel(through, range: range, locale: locale))
             }
             .font(.system(size: 8, weight: .medium, design: .rounded))

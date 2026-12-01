@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.6] - 2026-12-02
+
+### Fixed
+
+- Use the same fixed seven-day slope for every weekly pace guide and show an estimated guide for older segments with no recorded schedule or start.
+- Save detected weekly reset starts in local history so the guides stay anchored when older samples expire.
+
 ## [1.2.5] - 2026-12-02
 
 ### Fixed

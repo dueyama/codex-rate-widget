@@ -22,6 +22,7 @@ struct RemainingUsageSample: Codable, Equatable, Identifiable, Sendable {
     let fiveHourRemainingPercent: Int?
     let weeklyRemainingPercent: Int?
     let weeklyResetsAt: Int?
+    let weeklyCycleStartedAt: Date?
 
     var id: Date { capturedAt }
 
@@ -29,20 +30,23 @@ struct RemainingUsageSample: Codable, Equatable, Identifiable, Sendable {
         capturedAt: Date,
         fiveHourRemainingPercent: Int?,
         weeklyRemainingPercent: Int?,
-        weeklyResetsAt: Int? = nil
+        weeklyResetsAt: Int? = nil,
+        weeklyCycleStartedAt: Date? = nil
     ) {
         self.capturedAt = capturedAt
         self.fiveHourRemainingPercent = fiveHourRemainingPercent.map(Self.clamp)
         self.weeklyRemainingPercent = weeklyRemainingPercent.map(Self.clamp)
         self.weeklyResetsAt = weeklyResetsAt
+        self.weeklyCycleStartedAt = weeklyCycleStartedAt
     }
 
-    init(snapshot: UsageSnapshot, capturedAt: Date) {
+    init(snapshot: UsageSnapshot, capturedAt: Date, weeklyCycleStartedAt: Date? = nil) {
         self.init(
             capturedAt: capturedAt,
             fiveHourRemainingPercent: snapshot.fiveHour?.remainingPercent,
             weeklyRemainingPercent: snapshot.weekly?.remainingPercent,
-            weeklyResetsAt: snapshot.weekly?.resetsAt
+            weeklyResetsAt: snapshot.weekly?.resetsAt,
+            weeklyCycleStartedAt: weeklyCycleStartedAt
         )
     }
 
@@ -139,7 +143,8 @@ struct RemainingUsageHistory: Codable, Equatable, Sendable {
 
         samplesByBucket[Self.bucket(for: date)] = RemainingUsageSample(
             snapshot: snapshot,
-            capturedAt: date
+            capturedAt: date,
+            weeklyCycleStartedAt: WeeklyPace.detectedCycleStart(for: snapshot.weekly, at: date, history: self)
         )
 
         return RemainingUsageHistory(samples: samplesByBucket.values.sorted {

@@ -64,6 +64,12 @@
     "7-day pace" : {
       "localizations" : { "ja" : { "stringUnit" : { "state" : "translated", "value" : "7日基準ペース" } } }
     },
+    "Estimated pace" : {
+      "localizations" : { "ja" : { "stringUnit" : { "state" : "translated", "value" : "推定ペース" } } }
+    },
+    "Long dashes show estimated pace" : {
+      "localizations" : { "ja" : { "stringUnit" : { "state" : "translated", "value" : "長い破線は推定ペース" } } }
+    },
     "App Group is not configured. Select an Apple Development Team in Xcode." : {
       "localizations" : { "ja" : { "stringUnit" : { "state" : "translated", "value" : "App Group が設定されていません。Xcode で Apple Development Team を選択してください。" } } }
     },

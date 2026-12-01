@@ -381,7 +381,7 @@ private struct WeeklyPaceSection: View {
                         LineMark(
                             x: .value(AppLocalization.string("Time", locale: locale), point.date),
                             y: .value(
-                                AppLocalization.string("7-day pace", locale: locale),
+                                AppLocalization.string(point.isEstimated ? "Estimated pace" : "7-day pace", locale: locale),
                                 point.targetRemainingPercent
                             ),
                             series: .value(
@@ -390,7 +390,7 @@ private struct WeeklyPaceSection: View {
                             )
                         )
                         .foregroundStyle(Color.gray.opacity(0.82))
-                        .lineStyle(StrokeStyle(lineWidth: 1.4, dash: [2, 3]))
+                        .lineStyle(StrokeStyle(lineWidth: 1.4, dash: point.isEstimated ? [5, 3] : [2, 3]))
                     }
 
                     ForEach(historyPoints) { point in
@@ -495,6 +495,11 @@ private struct WeeklyPaceSection: View {
                     zeroProjection: zeroProjection,
                     resetDate: window.resetDate ?? through
                 )))
+                if guidePoints.contains(where: \.isEstimated) {
+                    AppLocalizedText("Long dashes show estimated pace")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }
